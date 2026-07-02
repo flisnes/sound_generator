@@ -43,7 +43,7 @@
   button:hover { border-color: var(--accent2); }
   button.primary { background: #1f4d33; border-color: var(--accent); font-weight: 600; }
   button.primary:hover { background: #276242; }
-  select, textarea, input[type="number"] {
+  select, input[type="number"] {
     background: var(--panel2); color: var(--text);
     border: 1px solid var(--border); border-radius: 6px;
     padding: 6px 8px; font-size: 13px;
@@ -66,10 +66,10 @@
   .ctl { display: grid; grid-template-columns: 110px 1fr 64px; gap: 8px; align-items: center; margin: 5px 0; }
   .ctl label { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ctl .val { font-size: 12px; color: var(--accent); text-align: right; font-variant-numeric: tabular-nums; }
+  .ctl select { width: 100%; grid-column: 2 / 4; }
   input[type="range"] { width: 100%; accent-color: var(--accent2); }
   .check { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; font-size: 13px; }
   .check input { accent-color: var(--accent); }
-  textarea { width: 100%; font-family: Consolas, monospace; resize: vertical; }
 
   .plots {
     display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px;
@@ -88,7 +88,7 @@
 <body>
 <header>
   <h1>🐾 Creature Sound Generator</h1>
-  <p>Synthesize creature-like sound effects for video games — tweak, mutate, and export as WAV.</p>
+  <p>Organic creature vocalizations for video games — a glottal-source voice synth with animated mouth formants. Tweak, mutate, export as WAV.</p>
 </header>
 <main>
   <div class="toolbar">
@@ -104,19 +104,13 @@
   </div>
 
   <div class="groups">
-    <div class="group" id="grpMain"><h2>Main</h2></div>
-    <div class="group" id="grpOsc"><h2>Oscillators &amp; Modulation</h2></div>
-    <div class="group" id="grpEnv"><h2>FM · Envelope · Echo</h2></div>
-    <div class="group" id="grpFormants"><h2>Formants</h2></div>
-    <div class="group" id="grpContour"><h2>Pitch Contour</h2>
-      <div class="check"><input type="checkbox" id="enableContour"><label for="enableContour">Enable Contour</label></div>
-      <p style="font-size:12px;color:var(--muted);margin:4px 0;">One point per line: <code>time_fraction,frequency_hz</code></p>
-      <textarea id="contourText" rows="4">0.0,440
-0.5,880
-1.0,220</textarea>
-    </div>
-    <div class="group" id="grpScale"><h2>Scale Quantize</h2>
-      <div class="check"><input type="checkbox" id="enableQuantize"><label for="enableQuantize">Quantize to Scale</label></div>
+    <div class="group" id="grpUtter"><h2>Utterance</h2></div>
+    <div class="group" id="grpPitch"><h2>Pitch</h2></div>
+    <div class="group" id="grpVoice"><h2>Voice Quality</h2></div>
+    <div class="group" id="grpMouth"><h2>Mouth</h2></div>
+    <div class="group" id="grpFx"><h2>FX &amp; Scale</h2>
+      <div id="fxSliders"></div>
+      <div class="check"><input type="checkbox" id="enableQuantize"><label for="enableQuantize">Quantize syllable pitches to scale</label></div>
       <select id="scale">
         <option value="major">Major</option>
         <option value="minor">Minor</option>
@@ -128,7 +122,7 @@
 
   <div class="plots">
     <div class="plot"><h2>Waveform</h2><canvas id="waveCanvas" width="800" height="220"></canvas></div>
-    <div class="plot"><h2>Spectrogram (0–4 kHz)</h2><canvas id="specCanvas" width="800" height="220"></canvas></div>
+    <div class="plot"><h2>Spectrogram (0–5 kHz)</h2><canvas id="specCanvas" width="800" height="220"></canvas></div>
   </div>
 </main>
 <footer>
@@ -140,6 +134,7 @@
 "use strict";
 /* ============================ UI helpers ============================ */
 const ctl = {};
+const SAMPLE_RATE = 44100;
 
 function fmt(v, dec) {
   return Number(v).toFixed(dec);
@@ -150,6 +145,7 @@ function addSlider(containerId, key, label, min, max, step, value, opts = {}) {
   row.className = "ctl";
   const lab = document.createElement("label");
   lab.textContent = label;
+  lab.title = opts.tip || label;
   const input = document.createElement("input");
   input.type = "range";
   const val = document.createElement("span");
@@ -163,13 +159,13 @@ function addSlider(containerId, key, label, min, max, step, value, opts = {}) {
   if (isLog) {
     input.min = Math.log10(min);
     input.max = Math.log10(max);
-    input.step = 0.01;
+    input.step = 0.005;
   } else {
     input.min = min; input.max = max; input.step = step;
   }
 
   const obj = {
-    min, max,
+    min, max, isLog, isInt: !!opts.int,
     get value() {
       const raw = parseFloat(input.value);
       let v = isLog ? Math.pow(10, raw) : raw;
@@ -189,46 +185,76 @@ function addSlider(containerId, key, label, min, max, step, value, opts = {}) {
   return obj;
 }
 
-/* ============================ Controls ============================ */
-addSlider("grpMain", "sr", "Sample Rate", 8000, 48000, 1000, 44100, { int: true });
-addSlider("grpMain", "dur", "Duration s", 0.1, 5.0, 0.1, 1.5, { dec: 1 });
-addSlider("grpMain", "basef", "Base Freq", Math.pow(10, 1.5), Math.pow(10, 3.9), 1, 440, { log: true, dec: 0 });
-addSlider("grpMain", "sws", "Sweep Start", Math.pow(10, 1.7), Math.pow(10, 3.9), 1, 800, { log: true, dec: 0 });
-addSlider("grpMain", "swe", "Sweep End", Math.pow(10, 1.7), Math.pow(10, 3.9), 1, 200, { log: true, dec: 0 });
-addSlider("grpMain", "seed", "Seed (0=off)", 0, 99999, 1, 0, { int: true });
-addSlider("grpMain", "noise", "Noise Amt", 0, 0.3, 0.01, 0);
-
-addSlider("grpOsc", "mix_sine", "Mix Sine", 0, 1, 0.01, 1.0);
-addSlider("grpOsc", "mix_saw", "Mix Saw", 0, 1, 0.01, 0.0);
-addSlider("grpOsc", "mix_square", "Mix Square", 0, 1, 0.01, 0.0);
-addSlider("grpOsc", "vib_rate", "Vibrato Hz", 0, 20, 0.1, 6.0, { dec: 1 });
-addSlider("grpOsc", "vib_depth", "Vibrato Cents", 0, 200, 1, 12);
-addSlider("grpOsc", "trem_rate", "Tremolo Hz", 0, 20, 0.1, 6.0, { dec: 1 });
-addSlider("grpOsc", "trem_depth", "Tremolo Depth", 0, 0.95, 0.01, 0);
-
-addSlider("grpEnv", "fm_rate", "FM Rate", 0, 60, 0.5, 12, { dec: 1 });
-addSlider("grpEnv", "fm_index", "FM Index", 0, 50, 0.5, 0, { dec: 1 });
-addSlider("grpEnv", "attack", "Attack s", 0, 1, 0.01, 0.01);
-addSlider("grpEnv", "decay", "Decay s", 0, 1, 0.01, 0.15);
-addSlider("grpEnv", "sustain", "Sustain", 0, 1, 0.01, 0.6);
-addSlider("grpEnv", "release", "Release s", 0, 1, 0.01, 0.2);
-addSlider("grpEnv", "echo_delay", "Echo Delay s", 0, 0.6, 0.01, 0);
-addSlider("grpEnv", "echo_fb", "Echo Feedback", 0, 0.95, 0.01, 0);
-addSlider("grpEnv", "echo_mix", "Echo Mix", 0, 0.95, 0.01, 0);
-
-// Formants group: checkbox first, then sliders
-{
-  const chk = document.createElement("div");
-  chk.className = "check";
-  chk.innerHTML = '<input type="checkbox" id="enableFormants"><label for="enableFormants">Enable Formants</label>';
-  document.getElementById("grpFormants").appendChild(chk);
+function addSelect(containerId, key, label, options, value) {
+  const row = document.createElement("div");
+  row.className = "ctl";
+  const lab = document.createElement("label");
+  lab.textContent = label;
+  const sel = document.createElement("select");
+  for (const opt of options) {
+    const o = document.createElement("option");
+    o.value = opt; o.textContent = opt;
+    sel.appendChild(o);
+  }
+  sel.value = value;
+  row.append(lab, sel);
+  document.getElementById(containerId).appendChild(row);
+  ctl[key] = {
+    options,
+    get value() { return sel.value || options[0]; },
+    set value(v) { sel.value = options.includes(v) ? v : options[0]; },
+  };
 }
-addSlider("grpFormants", "f1_freq", "Formant 1 Hz", 200, 3000, 50, 800);
-addSlider("grpFormants", "f1_gain", "Formant 1 Gain", 0, 2, 0.1, 1.0, { dec: 1 });
-addSlider("grpFormants", "f2_freq", "Formant 2 Hz", 200, 3000, 50, 1200);
-addSlider("grpFormants", "f2_gain", "Formant 2 Gain", 0, 2, 0.1, 0.8, { dec: 1 });
-addSlider("grpFormants", "f3_freq", "Formant 3 Hz", 200, 3000, 50, 2400);
-addSlider("grpFormants", "f3_gain", "Formant 3 Gain", 0, 2, 0.1, 0.3, { dec: 1 });
+
+/* ============================ Controls ============================ */
+// Utterance
+addSlider("grpUtter", "dur", "Duration s", 0.1, 4.0, 0.05, 1.0, { dec: 2 });
+addSlider("grpUtter", "syllables", "Syllables", 1, 8, 1, 1, { int: true });
+addSlider("grpUtter", "syl_gap", "Syllable Gap", 0, 0.8, 0.01, 0.35);
+addSlider("grpUtter", "syl_pitch_var", "Syl. Pitch Var", 0, 12, 0.1, 0, { dec: 1, tip: "Random per-syllable pitch offset, semitones" });
+addSlider("grpUtter", "attack", "Attack s", 0.003, 0.5, 0.001, 0.03, { dec: 3 });
+addSlider("grpUtter", "release", "Release s", 0.01, 1.0, 0.01, 0.15);
+addSlider("grpUtter", "seed", "Seed (0=rnd)", 0, 99999, 1, 0, { int: true });
+
+// Pitch
+addSlider("grpPitch", "f0", "Pitch Hz", 40, 2000, 1, 140, { log: true, dec: 0 });
+addSlider("grpPitch", "bend_start", "Bend Start st", -24, 24, 0.5, 4, { dec: 1, tip: "Pitch offset at utterance start, semitones" });
+addSlider("grpPitch", "bend_end", "Bend End st", -24, 24, 0.5, -5, { dec: 1 });
+addSlider("grpPitch", "arc_peak", "Arc Peak Pos", 0.02, 0.98, 0.01, 0.3, { tip: "Where the pitch arc reaches base pitch" });
+addSlider("grpPitch", "drift", "Drift cents", 0, 150, 1, 20, { tip: "Slow random pitch wander" });
+addSlider("grpPitch", "drift_rate", "Drift Rate Hz", 0.1, 8, 0.1, 1.5, { dec: 1 });
+addSlider("grpPitch", "vib_rate", "Vibrato Hz", 0, 16, 0.1, 4.5, { dec: 1 });
+addSlider("grpPitch", "vib_depth", "Vibrato cents", 0, 200, 1, 15);
+
+// Voice quality
+addSlider("grpVoice", "tension", "Tension", 0, 1, 0.01, 0.55, { tip: "Vocal effort: soft/breathy → pressed/buzzy" });
+addSlider("grpVoice", "breath", "Breathiness", 0, 1, 0.01, 0.12);
+addSlider("grpVoice", "rough", "Roughness", 0, 1, 0.01, 0.0, { tip: "Growl: subharmonics + amplitude flutter" });
+addSlider("grpVoice", "rough_rate", "Rough Rate Hz", 10, 80, 1, 28);
+addSlider("grpVoice", "jitter", "Jitter %", 0, 5, 0.05, 0.8, { dec: 2, tip: "Cycle-to-cycle pitch wobble" });
+addSlider("grpVoice", "shimmer", "Shimmer %", 0, 30, 0.5, 8, { dec: 1, tip: "Cycle-to-cycle loudness wobble" });
+
+// Mouth
+const VOWELS = {
+  "a (open)":   { f: [800, 1150, 2800], g: [1.0, 0.60, 0.22] },
+  "e (mid)":    { f: [440, 1950, 2750], g: [1.0, 0.55, 0.25] },
+  "i (bright)": { f: [300, 2250, 3000], g: [1.0, 0.45, 0.28] },
+  "o (round)":  { f: [450, 820, 2600],  g: [1.0, 0.65, 0.15] },
+  "u (dark)":   { f: [330, 700, 2500],  g: [1.0, 0.55, 0.12] },
+  "uh (schwa)": { f: [520, 1100, 2450], g: [1.0, 0.60, 0.20] },
+  "ae (bleat)": { f: [700, 1700, 2600], g: [1.0, 0.70, 0.28] },
+};
+const VOWEL_NAMES = Object.keys(VOWELS);
+addSelect("grpMouth", "vowel_start", "Mouth Start", VOWEL_NAMES, "a (open)");
+addSelect("grpMouth", "vowel_end", "Mouth End", VOWEL_NAMES, "a (open)");
+addSlider("grpMouth", "mouth_size", "Creature Size", 0.4, 2.5, 0.01, 1.0, { log: true, dec: 2, tip: "Scales the vocal tract: <1 = big beast, >1 = small critter" });
+addSlider("grpMouth", "resonance", "Resonance", 0.5, 2.0, 0.01, 1.0, { tip: "Formant sharpness" });
+addSlider("grpMouth", "drive", "Drive", 1, 5, 0.05, 1.3, { dec: 2, tip: "Soft saturation" });
+
+// FX
+addSlider("fxSliders", "echo_delay", "Echo Delay s", 0, 0.6, 0.01, 0);
+addSlider("fxSliders", "echo_fb", "Echo Feedback", 0, 0.9, 0.01, 0);
+addSlider("fxSliders", "echo_mix", "Echo Mix", 0, 0.9, 0.01, 0);
 
 addSlider("mutateStrengthSlot", "mutate_strength", "Mutate Str.", 0, 1, 0.01, 0.25);
 
@@ -252,6 +278,7 @@ function mulberry32(seed) {
 function makeRng(seed) {
   const u = seed === null ? Math.random.bind(Math) : mulberry32(seed);
   return {
+    u,
     uniform: (lo = 0, hi = 1) => lo + (hi - lo) * u(),
     normal() { // Box-Muller
       let a = u(), b = u();
@@ -261,7 +288,15 @@ function makeRng(seed) {
   };
 }
 
-/* ============================ Synthesis engine ============================ */
+/* ============================ Synthesis engine ============================
+   Source–filter voice model:
+   - Rosenberg glottal pulse source with tension (open quotient), jitter,
+     shimmer, and subharmonic roughness (period-doubling growl)
+   - Slow pitch drift + smooth pitch arc + vibrato with fade-in
+   - Aspiration noise gated by the glottal cycle (breathiness)
+   - Time-varying parallel formant filters (vowel morph, creature size)
+   - Syllable train with per-syllable pitch/formant variation
+============================================================================ */
 function normalizeArr(a) {
   let m = 0;
   for (let i = 0; i < a.length; i++) { const v = Math.abs(a[i]); if (v > m) m = v; }
@@ -270,246 +305,322 @@ function normalizeArr(a) {
   return a;
 }
 
-function quantizeToScale(freq, scaleNotes) {
-  const semis = 12 * Math.log2(freq / 440.0);
-  const pc = semis - 12 * Math.floor(semis / 12); // pitch class in [0, 12)
-  let best = scaleNotes[0], bestD = Infinity;
-  for (const note of scaleNotes) {
-    const d = Math.abs(pc - note);
-    if (d < bestD) { bestD = d; best = note; }
-  }
-  const octave = Math.floor(semis / 12);
-  return 440.0 * Math.pow(2, (octave * 12 + best) / 12);
-}
-
-function createPitchContour(n, sampleRate, duration, segments) {
-  const times = segments.map(s => s[0]);
-  const freqs = segments.map(s => s[1]);
-  if (times[0] > 0) { times.unshift(0); freqs.unshift(freqs[0]); }
-  if (times[times.length - 1] < 1) { times.push(1); freqs.push(freqs[freqs.length - 1]); }
-  const out = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const frac = duration > 0 ? (i / sampleRate) / duration : 0;
-    if (frac <= times[0]) { out[i] = freqs[0]; continue; }
-    if (frac >= times[times.length - 1]) { out[i] = freqs[freqs.length - 1]; continue; }
-    let k = 1;
-    while (times[k] < frac) k++;
-    const t0 = times[k - 1], t1 = times[k];
-    const w = t1 > t0 ? (frac - t0) / (t1 - t0) : 0;
-    out[i] = freqs[k - 1] + w * (freqs[k] - freqs[k - 1]);
-  }
-  return out;
-}
-
-function adsrEnvelope(n, sampleRate, attack, decay, sustainLevel, release, totalDur) {
-  const env = new Float64Array(n);
-  const aEnd = Math.min(attack, totalDur);
-  const dEnd = Math.min(attack + decay, totalDur);
-  const rStart = Math.max(totalDur - release, 0);
-  for (let i = 0; i < n; i++) {
-    const ti = i / sampleRate;
-    if (ti < aEnd && attack > 0) env[i] = ti / attack;
-    else if (ti < dEnd && decay > 0) env[i] = 1 - ((ti - attack) / decay) * (1 - sustainLevel);
-    else if (ti < rStart) env[i] = sustainLevel;
-    else env[i] = release > 0 ? sustainLevel * Math.max(0, 1 - (ti - rStart) / release) : 0;
-  }
-  return env;
-}
-
-// Zero-phase (forward-backward) bandpass biquad, like scipy iirpeak + filtfilt.
-function bandpassFiltFilt(x, freq, Q, sampleRate) {
-  const w0 = 2 * Math.PI * freq / sampleRate;
-  const alpha = Math.sin(w0) / (2 * Q);
-  const a0 = 1 + alpha;
-  const b0 = alpha / a0, b1 = 0, b2 = -alpha / a0;
-  const a1 = -2 * Math.cos(w0) / a0, a2 = (1 - alpha) / a0;
-  function pass(src, reversed) {
-    const out = new Float64Array(src.length);
-    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-    for (let j = 0; j < src.length; j++) {
-      const i = reversed ? src.length - 1 - j : j;
-      const xi = src[i];
-      const yi = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-      x2 = x1; x1 = xi; y2 = y1; y1 = yi;
-      out[i] = yi;
-    }
-    return out;
-  }
-  return pass(pass(x, false), true);
-}
-
-function formantFilter(signal, sampleRate, freqs, gains, qs) {
-  let filtered = signal;
-  const nyquist = sampleRate / 2;
-  for (let k = 0; k < freqs.length; k++) {
-    const f = freqs[k], g = gains[k], q = qs[k];
-    if (f > 0 && g > 0 && f / nyquist < 0.99) {
-      filtered = bandpassFiltFilt(filtered, f, q, sampleRate);
-      for (let i = 0; i < filtered.length; i++) filtered[i] *= g;
+function nearestScaleSemitone(x, scaleNotes) {
+  let best = 0, bestD = Infinity;
+  for (let oct = -3; oct <= 3; oct++) {
+    for (const note of scaleNotes) {
+      const s = oct * 12 + note;
+      const d = Math.abs(x - s);
+      if (d < bestD) { bestD = d; best = s; }
     }
   }
-  return filtered;
+  return best;
+}
+
+// Smooth two-sided pitch arc: bend_start → 0 at arc_peak → bend_end (semitones)
+function pitchBend(frac, bendStart, bendEnd, peak) {
+  if (frac <= peak) {
+    const w = peak > 0 ? 0.5 - 0.5 * Math.cos(Math.PI * frac / peak) : 1;
+    return bendStart * (1 - w);
+  }
+  const w = peak < 1 ? 0.5 - 0.5 * Math.cos(Math.PI * (frac - peak) / (1 - peak)) : 0;
+  return bendEnd * w;
+}
+
+// Rosenberg glottal pulse, phase in [0,1). Oq = open quotient.
+function glottalPulse(phase, Oq) {
+  const tp = Oq * 0.66, tn = Oq * 0.34;
+  if (phase < tp) return 0.5 * (1 - Math.cos(Math.PI * phase / tp));
+  if (phase < Oq) return Math.cos(Math.PI * (phase - tp) / (2 * tn));
+  return 0;
 }
 
 function synthesize(p) {
-  const sampleRate = p.sample_rate, duration = p.duration;
-  const n = Math.max(1, Math.floor(sampleRate * duration));
+  const sr = SAMPLE_RATE;
+  const n = Math.max(1, Math.floor(sr * p.duration));
   const rng = makeRng(p.seed);
-
-  // Pitch contour (multi-segment or classic sweep)
-  let freqContour;
-  if (p.pitch_segments && p.pitch_segments.length) {
-    freqContour = createPitchContour(n, sampleRate, duration, p.pitch_segments.map(s => s.slice()));
-  } else {
-    freqContour = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      const sweep = p.sweep_start + (p.sweep_end - p.sweep_start) * ((i / sampleRate) / duration);
-      freqContour[i] = 0.5 * p.base_freq + 0.5 * sweep;
-    }
-  }
-
-  if (p.quantize_scale) {
-    for (let i = 0; i < n; i++) freqContour[i] = quantizeToScale(freqContour[i], p.quantize_scale);
-  }
-
-  // Vibrato + FM phase
-  const phase = new Float64Array(n);
-  let acc = 0;
   const twoPi = 2 * Math.PI;
-  for (let i = 0; i < n; i++) {
-    const ti = i / sampleRate;
-    const vib = Math.sin(twoPi * p.vibrato_rate * ti);
-    const fv = freqContour[i] * Math.pow(2, p.vibrato_depth_cents * vib / 1200);
-    acc += fv;
-    phase[i] = twoPi * acc / sampleRate + p.fm_index * Math.sin(twoPi * p.fm_rate * ti);
+
+  /* ---- Syllable layout ---- */
+  const nSyl = Math.max(1, Math.round(p.syllables));
+  const spans = [];
+  let totalW = 0;
+  for (let i = 0; i < nSyl; i++) {
+    const w = 1 + (nSyl > 1 ? rng.uniform(-0.15, 0.15) : 0);
+    spans.push(w); totalW += w;
+  }
+  const sylls = [];
+  let t0 = 0;
+  for (let i = 0; i < nSyl; i++) {
+    const span = p.duration * spans[i] / totalW;
+    const active = nSyl > 1 ? span * (1 - p.syl_gap) : span;
+    let pitchOff = nSyl > 1 || p.syl_pitch_var > 0 ? rng.uniform(-1, 1) * p.syl_pitch_var : 0;
+    if (p.quantize_scale) pitchOff = nearestScaleSemitone(pitchOff, p.quantize_scale);
+    sylls.push({
+      start: t0, end: t0 + active,
+      pitchMult: Math.pow(2, pitchOff / 12),
+      formantMult: nSyl > 1 ? Math.pow(2, rng.uniform(-0.12, 0.12)) : 1,
+    });
+    t0 += span;
   }
 
-  // Oscillators (additive saw / square, band-limited like the notebook)
-  const sine = new Float64Array(n), saw = new Float64Array(n), square = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const ph = phase[i];
-    sine[i] = Math.sin(ph);
-    let s = 0;
-    for (let k = 1; k <= 8; k++) s += Math.sin(k * ph) / k;
-    saw[i] = s;
-    let q = 0;
-    for (let k = 1; k <= 9; k += 2) q += Math.sin(k * ph) / k;
-    square[i] = q;
-  }
-  normalizeArr(saw);
-  normalizeArr(square);
-
-  let osc = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    osc[i] = p.mix_sine * sine[i] + p.mix_saw * saw[i] + p.mix_square * square[i];
-  }
-  normalizeArr(osc);
-
-  if (p.enable_formants && p.formant_freqs) {
-    osc = formantFilter(osc, sampleRate, p.formant_freqs, p.formant_gains, p.formant_qs);
-    normalizeArr(osc);
-  }
-
-  const env = adsrEnvelope(n, sampleRate, p.attack, p.decay, p.sustain, p.release, duration);
-
-  let y = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const ti = i / sampleRate;
-    const trem = (1 - p.tremolo_depth) + p.tremolo_depth * 0.5 * (1 + Math.sin(twoPi * p.tremolo_rate * ti));
-    y[i] = osc[i] * trem * env[i];
-  }
-
-  if (p.add_noise > 0) {
-    for (let i = 0; i < n; i++) y[i] += p.add_noise * rng.normal();
-    normalizeArr(y);
-  }
-
-  if (p.echo_delay_s > 0 && (p.echo_feedback > 0 || p.echo_mix > 0)) {
-    const d = Math.max(1, Math.floor(p.echo_delay_s * sampleRate));
-    const out = Float64Array.from(y);
-    for (let idx = d; idx < n; idx++) {
-      out[idx] += p.echo_mix * y[idx - d];
-      y[idx] += p.echo_feedback * out[idx - d];
+  // Per-sample syllable index and envelope
+  const sylIdx = new Int16Array(n).fill(-1);
+  const env = new Float64Array(n);
+  for (let s = 0; s < nSyl; s++) {
+    const { start, end } = sylls[s];
+    const active = end - start;
+    const a = Math.min(p.attack, active * 0.45);
+    const r = Math.min(p.release, active * 0.45);
+    const i0 = Math.max(0, Math.floor(start * sr));
+    const i1 = Math.min(n, Math.floor(end * sr));
+    for (let i = i0; i < i1; i++) {
+      const ti = i / sr - start;
+      let e = 1;
+      if (ti < a) e = 0.5 - 0.5 * Math.cos(Math.PI * ti / a);
+      else if (ti > active - r) e = 0.5 - 0.5 * Math.cos(Math.PI * (active - ti) / r);
+      env[i] = e * e; // squared = softer, more organic onset
+      sylIdx[i] = s;
     }
-    y = normalizeArr(out);
   }
 
-  return y;
+  /* ---- Slow pitch drift (smoothed random targets) ---- */
+  const nTargets = Math.max(2, Math.ceil(p.duration * p.drift_rate) + 1);
+  const driftTargets = new Float64Array(nTargets);
+  for (let i = 0; i < nTargets; i++) driftTargets[i] = rng.uniform(-1, 1);
+  function driftAt(frac) {
+    const x = frac * (nTargets - 1);
+    const k = Math.min(nTargets - 2, Math.floor(x));
+    const w = 0.5 - 0.5 * Math.cos(Math.PI * (x - k));
+    return driftTargets[k] * (1 - w) + driftTargets[k + 1] * w;
+  }
+
+  /* ---- Voice source ---- */
+  const Oq = 0.9 - 0.5 * p.tension;      // open quotient: soft → pressed
+  const vibPhase0 = rng.uniform(0, twoPi);
+  const roughPhase0 = rng.uniform(0, twoPi);
+
+  let phase = 0;
+  let cycle = 0;
+  let periodFac = 1, ampFac = 1;
+  let dcX = 0, dcY = 0;                   // DC-blocker state (≈ glottal flow derivative)
+  let nzLp = 0;                            // noise lowpass state
+
+  const source = new Float64Array(n);
+  const voiced = new Float64Array(n);      // raw glottal, for gating noise
+  const fTrack = new Float64Array(n);      // fundamental, for formant morphing reuse
+
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const frac = t / p.duration;
+    const s = sylIdx[i] >= 0 ? sylIdx[i] : 0;
+
+    // Fundamental: arc * syllable offset * drift * vibrato (fades in)
+    const bend = pitchBend(frac, p.bend_start, p.bend_end, p.arc_peak);
+    const vibFade = Math.min(1, frac / 0.25);
+    const vib = Math.pow(2, p.vib_depth * vibFade * Math.sin(twoPi * p.vib_rate * t + vibPhase0) / 1200);
+    const drift = Math.pow(2, p.drift * driftAt(frac) / 1200);
+    let f = p.f0 * Math.pow(2, bend / 12) * sylls[s].pitchMult * drift * vib;
+    f = Math.min(Math.max(f, 20), sr / 4);
+    fTrack[i] = f;
+
+    // Advance glottal phase; resample cycle randomness at each new cycle
+    phase += f / (periodFac * sr);
+    if (phase >= 1) {
+      phase -= 1;
+      cycle++;
+      const jit = Math.max(-3, Math.min(3, rng.normal())) * p.jitter / 100;
+      const shm = Math.max(-3, Math.min(3, rng.normal())) * p.shimmer / 100;
+      const alt = cycle % 2;
+      periodFac = (1 + jit) * (1 + 0.08 * p.rough * alt);   // subharmonic: alternate cycles stretch
+      ampFac = (1 + shm) * (1 - 0.55 * p.rough * alt);      // ...and drop in level (period doubling)
+    }
+
+    const g = glottalPulse(phase, Oq) * ampFac;
+    // DC-block → approximates glottal flow derivative (natural excitation)
+    const exc = g - dcX + 0.995 * dcY;
+    dcX = g; dcY = exc;
+    voiced[i] = g;
+
+    // Aspiration noise, gated by glottal opening (breath rides the voice)
+    const white = rng.uniform(-1, 1);
+    nzLp += 0.35 * (white - nzLp);
+    const noiseGate = 0.35 + 0.65 * g;
+    const breathy = nzLp * noiseGate;
+
+    let x = exc * (1 - 0.85 * p.breath) + breathy * p.breath * 1.6;
+
+    // Roughness flutter: irregular low-rate AM
+    if (p.rough > 0) {
+      const wob = Math.sin(twoPi * p.rough_rate * t + roughPhase0)
+                + 0.5 * Math.sin(twoPi * p.rough_rate * 0.37 * t + roughPhase0 * 1.7);
+      x *= 1 - 0.35 * p.rough * (0.5 + 0.5 * wob);
+    }
+    source[i] = x;
+  }
+
+  /* ---- Vocal tract: 3 time-varying parallel formant resonators (SVF) ---- */
+  const vs = VOWELS[p.vowel_start] || VOWELS[VOWEL_NAMES[0]];
+  const ve = VOWELS[p.vowel_end] || VOWELS[VOWEL_NAMES[0]];
+  // mouth_size >1 = small critter = higher formants; <1 = big beast = lower
+  const y = new Float64Array(n);
+  const nF = 3;
+  const low = new Float64Array(nF), band = new Float64Array(nF);
+
+  for (let i = 0; i < n; i++) {
+    const frac = (i / sr) / p.duration;
+    const morph = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, frac)); // smooth mouth movement
+    const s = sylIdx[i] >= 0 ? sylIdx[i] : 0;
+    const fm = sylls[s].formantMult;
+    let acc = 0;
+    for (let k = 0; k < nF; k++) {
+      let fc = (vs.f[k] * (1 - morph) + ve.f[k] * morph) * p.mouth_size * fm;
+      fc = Math.min(Math.max(fc, 80), 6000);
+      const gain = vs.g[k] * (1 - morph) + ve.g[k] * morph;
+      const bw = (60 + fc * 0.06) / p.resonance;
+      const Q = Math.min(18, Math.max(1.5, fc / bw));
+      const fcoef = 2 * Math.sin(Math.PI * fc / sr);
+      const qcoef = 1 / Q;
+      // Chamberlin state-variable filter, bandpass tap
+      low[k] += fcoef * band[k];
+      const high = source[i] - low[k] - qcoef * band[k];
+      band[k] += fcoef * high;
+      acc += gain * band[k];
+    }
+    y[i] = (acc + 0.06 * source[i]) * env[i];
+  }
+
+  /* ---- Soft saturation ---- */
+  normalizeArr(y);
+  const d = p.drive;
+  const dNorm = Math.tanh(d);
+  for (let i = 0; i < n; i++) y[i] = Math.tanh(d * y[i]) / dNorm;
+
+  /* ---- Echo ---- */
+  if (p.echo_delay_s > 0 && (p.echo_feedback > 0 || p.echo_mix > 0)) {
+    const dSamp = Math.max(1, Math.floor(p.echo_delay_s * sr));
+    const out = Float64Array.from(y);
+    for (let idx = dSamp; idx < n; idx++) {
+      out[idx] += p.echo_mix * y[idx - dSamp];
+      y[idx] += p.echo_feedback * out[idx - dSamp];
+    }
+    normalizeArr(out);
+    return out;
+  }
+  return normalizeArr(y);
 }
 
 /* ============================ Presets ============================ */
 const PRESETS = {
-  "Boing (Springy)": {
-    duration: 1.6, sweep_start: 1100, sweep_end: 180,
-    mix_sine: 0.7, mix_saw: 0.25, mix_square: 0.05,
-    vibrato_rate: 6.0, vibrato_depth_cents: 12.0,
-    fm_rate: 14.0, fm_index: 12.0,
-    attack: 0.01, decay: 0.18, sustain: 0.65, release: 0.22,
-    echo_delay_s: 0.12, echo_mix: 0.32, echo_feedback: 0.2,
-    add_noise: 0.02,
+  "Growl (Beast)": {
+    dur: 1.4, syllables: 1, attack: 0.12, release: 0.35,
+    f0: 62, bend_start: 2, bend_end: -3, arc_peak: 0.3,
+    drift: 25, drift_rate: 0.8, vib_rate: 0, vib_depth: 0,
+    tension: 0.75, breath: 0.12, rough: 0.65, rough_rate: 26,
+    jitter: 1.8, shimmer: 12,
+    vowel_start: "o (round)", vowel_end: "uh (schwa)",
+    mouth_size: 0.62, resonance: 1.2, drive: 2.2,
   },
-  "Pling / Coin": {
-    duration: 0.35, base_freq: 880, sweep_start: 880, sweep_end: 880,
-    mix_sine: 0.3, mix_saw: 0.2, mix_square: 0.5,
-    vibrato_rate: 7.0, vibrato_depth_cents: 6.0,
-    fm_rate: 16.0, fm_index: 6.0,
-    attack: 0.0, decay: 0.12, sustain: 0.05, release: 0.08,
-    echo_delay_s: 0.1, echo_mix: 0.25, echo_feedback: 0.1,
-    add_noise: 0.0,
+  "Roar": {
+    dur: 1.8, syllables: 1, attack: 0.15, release: 0.5,
+    f0: 130, bend_start: -7, bend_end: -10, arc_peak: 0.35,
+    drift: 35, drift_rate: 1.2, vib_rate: 0, vib_depth: 0,
+    tension: 0.85, breath: 0.3, rough: 0.5, rough_rate: 32,
+    jitter: 2.5, shimmer: 15,
+    vowel_start: "u (dark)", vowel_end: "a (open)",
+    mouth_size: 0.7, resonance: 1.3, drive: 3,
   },
-  "Crash / Explosion": {
-    duration: 1.0, sweep_start: 300, sweep_end: 120,
-    mix_sine: 0.1, mix_saw: 0.25, mix_square: 0.25,
-    vibrato_rate: 0.0, vibrato_depth_cents: 0.0,
-    fm_rate: 8.0, fm_index: 2.0,
-    attack: 0.0, decay: 0.25, sustain: 0.1, release: 0.3,
-    echo_delay_s: 0.09, echo_mix: 0.32, echo_feedback: 0.15,
-    add_noise: 0.22,
+  "Bark": {
+    dur: 0.28, syllables: 1, attack: 0.012, release: 0.09,
+    f0: 300, bend_start: -4, bend_end: -7, arc_peak: 0.4,
+    drift: 15, drift_rate: 2, vib_rate: 0, vib_depth: 0,
+    tension: 0.8, breath: 0.2, rough: 0.25, rough_rate: 40,
+    jitter: 2, shimmer: 10,
+    vowel_start: "a (open)", vowel_end: "uh (schwa)",
+    mouth_size: 0.9, resonance: 1.1, drive: 2.2,
   },
-  "Laser / Zap": {
-    duration: 0.22, sweep_start: 2200, sweep_end: 220,
-    mix_sine: 0.1, mix_saw: 0.35, mix_square: 0.55,
-    vibrato_rate: 2.0, vibrato_depth_cents: 4.0,
-    fm_rate: 24.0, fm_index: 18.0,
-    attack: 0.0, decay: 0.08, sustain: 0.0, release: 0.06,
-    echo_delay_s: 0.0, echo_mix: 0.0, echo_feedback: 0.0,
-    add_noise: 0.02,
+  "Yip (Small Dog)": {
+    dur: 0.5, syllables: 2, syl_gap: 0.4, syl_pitch_var: 2,
+    attack: 0.008, release: 0.06,
+    f0: 600, bend_start: 3, bend_end: -8, arc_peak: 0.35,
+    drift: 20, drift_rate: 3, vib_rate: 0, vib_depth: 0,
+    tension: 0.6, breath: 0.15, rough: 0.1, rough_rate: 40,
+    jitter: 1.2, shimmer: 8,
+    vowel_start: "i (bright)", vowel_end: "a (open)",
+    mouth_size: 1.4, resonance: 1.0, drive: 1.6,
   },
-  "Pikachu": {
-    duration: 0.8, pitch_segments: [[0.0, 600], [0.3, 800], [0.7, 400], [1.0, 300]],
-    mix_sine: 0.6, mix_saw: 0.3, mix_square: 0.1,
-    vibrato_rate: 12.0, vibrato_depth_cents: 15.0,
-    fm_rate: 8.0, fm_index: 3.0,
-    attack: 0.02, decay: 0.1, sustain: 0.7, release: 0.15,
-    enable_formants: true, formant_freqs: [900, 1800, 2500],
-    formant_gains: [1.2, 0.8, 0.4], add_noise: 0.03,
-  },
-  "Jigglypuff": {
-    duration: 2.0, pitch_segments: [[0.0, 300], [0.8, 450], [1.0, 350]],
-    mix_sine: 0.8, mix_saw: 0.2, mix_square: 0.0,
-    vibrato_rate: 4.0, vibrato_depth_cents: 8.0,
-    attack: 0.3, decay: 0.2, sustain: 0.8, release: 0.5,
-    enable_formants: true, formant_freqs: [500, 1000, 2000],
-    formant_gains: [1.0, 0.9, 0.3], quantize_scale: "penta",
+  "Whine (Puppy)": {
+    dur: 1.1, syllables: 1, attack: 0.08, release: 0.3,
+    f0: 550, bend_start: -3, bend_end: -9, arc_peak: 0.5,
+    drift: 40, drift_rate: 1.5, vib_rate: 5.5, vib_depth: 40,
+    tension: 0.45, breath: 0.25, rough: 0, rough_rate: 28,
+    jitter: 1, shimmer: 6,
+    vowel_start: "i (bright)", vowel_end: "e (mid)",
+    mouth_size: 1.3, resonance: 1.1, drive: 1.2,
   },
   "Chirp (Critter)": {
-    duration: 0.3, pitch_segments: [[0.0, 1200], [0.5, 1800], [1.0, 900]],
-    mix_sine: 0.9, mix_saw: 0.1, mix_square: 0.0,
-    vibrato_rate: 18.0, vibrato_depth_cents: 25.0,
-    fm_rate: 6.0, fm_index: 1.0,
-    attack: 0.0, decay: 0.08, sustain: 0.3, release: 0.08,
-    echo_delay_s: 0.0, echo_mix: 0.0, echo_feedback: 0.0,
-    add_noise: 0.0,
+    dur: 0.45, syllables: 3, syl_gap: 0.5, syl_pitch_var: 4,
+    attack: 0.005, release: 0.04,
+    f0: 1000, bend_start: 2, bend_end: -3, arc_peak: 0.5,
+    drift: 15, drift_rate: 4, vib_rate: 8, vib_depth: 25,
+    tension: 0.5, breath: 0.08, rough: 0, rough_rate: 28,
+    jitter: 0.6, shimmer: 5,
+    vowel_start: "i (bright)", vowel_end: "i (bright)",
+    mouth_size: 1.9, resonance: 1.2, drive: 1.2,
   },
-  "Growl (Beast)": {
-    duration: 1.2, pitch_segments: [[0.0, 95], [0.4, 70], [1.0, 55]],
-    mix_sine: 0.1, mix_saw: 0.6, mix_square: 0.3,
-    vibrato_rate: 15.0, vibrato_depth_cents: 30.0,
-    fm_rate: 30.0, fm_index: 20.0,
-    attack: 0.05, decay: 0.3, sustain: 0.7, release: 0.3,
-    enable_formants: true, formant_freqs: [300, 700, 1400],
-    formant_gains: [1.2, 0.8, 0.4], add_noise: 0.08,
+  "Purr / Rumble": {
+    dur: 1.6, syllables: 1, attack: 0.25, release: 0.5,
+    f0: 42, bend_start: 0, bend_end: -1, arc_peak: 0.5,
+    drift: 15, drift_rate: 0.6, vib_rate: 0, vib_depth: 0,
+    tension: 0.5, breath: 0.3, rough: 0.5, rough_rate: 20,
+    jitter: 2.5, shimmer: 18,
+    vowel_start: "u (dark)", vowel_end: "u (dark)",
+    mouth_size: 0.8, resonance: 0.9, drive: 1.5,
   },
+  "Croak (Frog)": {
+    dur: 0.6, syllables: 2, syl_gap: 0.3, syl_pitch_var: 1,
+    attack: 0.02, release: 0.08,
+    f0: 90, bend_start: 1, bend_end: -2, arc_peak: 0.4,
+    drift: 10, drift_rate: 2, vib_rate: 0, vib_depth: 0,
+    tension: 0.7, breath: 0.1, rough: 0.55, rough_rate: 45,
+    jitter: 1.5, shimmer: 10,
+    vowel_start: "o (round)", vowel_end: "a (open)",
+    mouth_size: 0.9, resonance: 1.3, drive: 2,
+  },
+  "Gibberish (Villager)": {
+    dur: 1.6, syllables: 6, syl_gap: 0.35, syl_pitch_var: 5,
+    attack: 0.012, release: 0.05,
+    f0: 260, bend_start: 0, bend_end: -2, arc_peak: 0.5,
+    drift: 15, drift_rate: 2, vib_rate: 0, vib_depth: 0,
+    tension: 0.6, breath: 0.1, rough: 0, rough_rate: 28,
+    jitter: 0.8, shimmer: 6,
+    vowel_start: "a (open)", vowel_end: "e (mid)",
+    mouth_size: 1.1, resonance: 1.0, drive: 1.3,
+    quantize: true, scale: "penta",
+  },
+  "Moan (Ghoul)": {
+    dur: 2.2, syllables: 1, attack: 0.3, release: 0.7,
+    f0: 110, bend_start: 2, bend_end: -6, arc_peak: 0.4,
+    drift: 45, drift_rate: 0.7, vib_rate: 3, vib_depth: 30,
+    tension: 0.4, breath: 0.35, rough: 0.15, rough_rate: 22,
+    jitter: 1.5, shimmer: 10,
+    vowel_start: "u (dark)", vowel_end: "o (round)",
+    mouth_size: 0.8, resonance: 1.1, drive: 1.4,
+    echo_delay: 0.25, echo_fb: 0.3, echo_mix: 0.35,
+  },
+};
+
+const DEFAULTS = {
+  dur: 1.0, syllables: 1, syl_gap: 0.35, syl_pitch_var: 0,
+  attack: 0.03, release: 0.15, seed: 0,
+  f0: 140, bend_start: 4, bend_end: -5, arc_peak: 0.3,
+  drift: 20, drift_rate: 1.5, vib_rate: 4.5, vib_depth: 15,
+  tension: 0.55, breath: 0.12, rough: 0, rough_rate: 28,
+  jitter: 0.8, shimmer: 8,
+  vowel_start: "a (open)", vowel_end: "a (open)",
+  mouth_size: 1.0, resonance: 1.0, drive: 1.3,
+  echo_delay: 0, echo_fb: 0, echo_mix: 0,
+  quantize: false, scale: "major",
 };
 
 const presetSelect = document.getElementById("preset");
@@ -520,91 +631,50 @@ for (const name of Object.keys(PRESETS)) {
 }
 
 function setParams(p) {
-  const map = {
-    duration: "dur", base_freq: "basef", sweep_start: "sws", sweep_end: "swe",
-    mix_sine: "mix_sine", mix_saw: "mix_saw", mix_square: "mix_square",
-    vibrato_rate: "vib_rate", vibrato_depth_cents: "vib_depth",
-    tremolo_rate: "trem_rate", tremolo_depth: "trem_depth",
-    fm_rate: "fm_rate", fm_index: "fm_index",
-    attack: "attack", decay: "decay", sustain: "sustain", release: "release",
-    echo_delay_s: "echo_delay", echo_mix: "echo_mix", echo_feedback: "echo_fb",
-    add_noise: "noise",
-  };
-  for (const [k, key] of Object.entries(map)) {
-    if (k in p) ctl[key].value = p[k];
+  for (const [k, v] of Object.entries(p)) {
+    if (k === "quantize") document.getElementById("enableQuantize").checked = v;
+    else if (k === "scale") document.getElementById("scale").value = v;
+    else if (ctl[k]) ctl[k].value = v;
   }
-  document.getElementById("enableFormants").checked = !!p.enable_formants;
-  if (p.formant_freqs && p.formant_freqs.length >= 3) {
-    ctl.f1_freq.value = p.formant_freqs[0];
-    ctl.f2_freq.value = p.formant_freqs[1];
-    ctl.f3_freq.value = p.formant_freqs[2];
-  }
-  if (p.formant_gains && p.formant_gains.length >= 3) {
-    ctl.f1_gain.value = p.formant_gains[0];
-    ctl.f2_gain.value = p.formant_gains[1];
-    ctl.f3_gain.value = p.formant_gains[2];
-  }
-  if (p.pitch_segments) {
-    document.getElementById("enableContour").checked = true;
-    document.getElementById("contourText").value =
-      p.pitch_segments.map(s => `${s[0]},${s[1]}`).join("\n");
-  } else {
-    document.getElementById("enableContour").checked = false;
-  }
-  if (p.quantize_scale) {
-    document.getElementById("enableQuantize").checked = true;
-    document.getElementById("scale").value = p.quantize_scale;
-  } else {
-    document.getElementById("enableQuantize").checked = false;
-  }
+  if (!("quantize" in p)) document.getElementById("enableQuantize").checked = false;
+  if (!("echo_delay" in p)) { ctl.echo_delay.value = 0; ctl.echo_fb.value = 0; ctl.echo_mix.value = 0; }
 }
 
 /* ============================ Gather params & render ============================ */
-function parseContourText(text) {
-  const segments = [];
-  for (const line of text.trim().split("\n")) {
-    if (line.includes(",")) {
-      const [a, b] = line.split(",");
-      const tf = parseFloat(a), f = parseFloat(b);
-      if (isFinite(tf) && isFinite(f)) segments.push([tf, f]);
-    }
-  }
-  return segments.length ? segments : null;
-}
-
 function gatherParams() {
-  const contourOn = document.getElementById("enableContour").checked;
   const quantOn = document.getElementById("enableQuantize").checked;
+  const scaleName = document.getElementById("scale").value || "major";
   return {
-    sample_rate: ctl.sr.value,
     duration: ctl.dur.value,
-    base_freq: ctl.basef.value,
-    sweep_start: ctl.sws.value,
-    sweep_end: ctl.swe.value,
-    mix_sine: ctl.mix_sine.value,
-    mix_saw: ctl.mix_saw.value,
-    mix_square: ctl.mix_square.value,
-    vibrato_rate: ctl.vib_rate.value,
-    vibrato_depth_cents: ctl.vib_depth.value,
-    tremolo_rate: ctl.trem_rate.value,
-    tremolo_depth: ctl.trem_depth.value,
-    fm_rate: ctl.fm_rate.value,
-    fm_index: ctl.fm_index.value,
+    syllables: ctl.syllables.value,
+    syl_gap: ctl.syl_gap.value,
+    syl_pitch_var: ctl.syl_pitch_var.value,
     attack: ctl.attack.value,
-    decay: ctl.decay.value,
-    sustain: ctl.sustain.value,
     release: ctl.release.value,
+    seed: ctl.seed.value !== 0 ? ctl.seed.value : null,
+    f0: ctl.f0.value,
+    bend_start: ctl.bend_start.value,
+    bend_end: ctl.bend_end.value,
+    arc_peak: ctl.arc_peak.value,
+    drift: ctl.drift.value,
+    drift_rate: ctl.drift_rate.value,
+    vib_rate: ctl.vib_rate.value,
+    vib_depth: ctl.vib_depth.value,
+    tension: ctl.tension.value,
+    breath: ctl.breath.value,
+    rough: ctl.rough.value,
+    rough_rate: ctl.rough_rate.value,
+    jitter: ctl.jitter.value,
+    shimmer: ctl.shimmer.value,
+    vowel_start: ctl.vowel_start.value,
+    vowel_end: ctl.vowel_end.value,
+    mouth_size: ctl.mouth_size.value,
+    resonance: ctl.resonance.value,
+    drive: ctl.drive.value,
     echo_delay_s: ctl.echo_delay.value,
     echo_feedback: ctl.echo_fb.value,
     echo_mix: ctl.echo_mix.value,
-    seed: ctl.seed.value !== 0 ? ctl.seed.value : null,
-    add_noise: ctl.noise.value,
-    pitch_segments: contourOn ? parseContourText(document.getElementById("contourText").value) : null,
-    enable_formants: document.getElementById("enableFormants").checked,
-    formant_freqs: [ctl.f1_freq.value, ctl.f2_freq.value, ctl.f3_freq.value],
-    formant_gains: [ctl.f1_gain.value, ctl.f2_gain.value, ctl.f3_gain.value],
-    formant_qs: [5.0, 8.0, 10.0],
-    quantize_scale: quantOn ? SCALES[document.getElementById("scale").value] : null,
+    quantize_scale: quantOn ? SCALES[scaleName] : null,
   };
 }
 
@@ -614,8 +684,6 @@ function playBuffer(y, sampleRate) {
   if (audioCtx.state === "suspended") audioCtx.resume();
   const buf = audioCtx.createBuffer(1, y.length, sampleRate);
   const ch = buf.getChannelData(0);
-  // IPython's Audio() normalizes on playback; match that so quiet
-  // formant-filtered sounds are still audible
   let m = 0;
   for (let i = 0; i < y.length; i++) { const v = Math.abs(y[i]); if (v > m) m = v; }
   const scale = 0.9 / (m + 1e-12);
@@ -629,10 +697,10 @@ function playBuffer(y, sampleRate) {
 function doRender(play) {
   const p = gatherParams();
   const y = synthesize(p);
-  drawWaveform(y, p.sample_rate);
-  drawSpectrogram(y, p.sample_rate);
-  if (play) playBuffer(y, p.sample_rate);
-  return { y, sampleRate: p.sample_rate };
+  drawWaveform(y);
+  drawSpectrogram(y, SAMPLE_RATE);
+  if (play) playBuffer(y, SAMPLE_RATE);
+  return { y, sampleRate: SAMPLE_RATE };
 }
 
 /* ============================ WAV export ============================ */
@@ -654,7 +722,6 @@ function encodeWav(y, sampleRate) {
   view.setUint16(34, 16, true);
   writeStr(36, "data");
   view.setUint32(40, n * 2, true);
-  // Notebook normalizes before writing — do the same
   let m = 0;
   for (let i = 0; i < n; i++) { const v = Math.abs(y[i]); if (v > m) m = v; }
   const scale = 32767 / (m + 1e-12);
@@ -670,13 +737,13 @@ function saveWav() {
   const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15).replace(/(\d{8})(\d{6})/, "$1_$2");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `sfx_${ts}.wav`;
+  a.download = `creature_${ts}.wav`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 /* ============================ Plots ============================ */
-function drawWaveform(y, sampleRate) {
+function drawWaveform(y) {
   const canvas = document.getElementById("waveCanvas");
   const g = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
@@ -752,7 +819,7 @@ function drawSpectrogram(y, sampleRate) {
   const canvas = document.getElementById("specCanvas");
   const g = canvas.getContext("2d");
   const nfft = 1024, hop = nfft / 2;
-  const maxFreq = Math.min(4000, sampleRate / 2);
+  const maxFreq = Math.min(5000, sampleRate / 2);
   const maxBin = Math.max(1, Math.min(nfft / 2, Math.floor(maxFreq * nfft / sampleRate)));
   const frames = Math.max(1, Math.floor((y.length - nfft) / hop) + 1);
 
@@ -798,116 +865,85 @@ function drawSpectrogram(y, sampleRate) {
 
 /* ============================ Randomize / Mutate / Reset ============================ */
 function rand(lo, hi) { return lo + Math.random() * (hi - lo); }
-function randLog2(lo, hi) { return Math.pow(2, rand(Math.log2(lo), Math.log2(hi))); }
+function randLog(lo, hi) { return Math.exp(rand(Math.log(lo), Math.log(hi))); }
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
 function onRandomize() {
-  ctl.basef.value = randLog2(100, 1200);
-  ctl.sws.value = randLog2(150, 2000);
-  ctl.swe.value = randLog2(80, 1200);
-  const ms = rand(0, 1);
-  const mw = rand(0, Math.max(0, 1 - ms));
-  ctl.mix_sine.value = ms;
-  ctl.mix_saw.value = mw;
-  ctl.mix_square.value = Math.max(0, 1 - ms - mw);
-  ctl.vib_rate.value = rand(0, 12);
-  ctl.vib_depth.value = rand(0, 60);
-  ctl.trem_rate.value = rand(0, 12);
-  ctl.trem_depth.value = rand(0, 0.8);
-  ctl.fm_rate.value = rand(0, 40);
-  ctl.fm_index.value = rand(0, 30);
-  ctl.attack.value = rand(0, 0.2);
-  ctl.decay.value = rand(0.05, 0.4);
-  ctl.sustain.value = rand(0.2, 0.9);
-  ctl.release.value = rand(0.05, 0.6);
-  ctl.echo_delay.value = rand(0, 0.4);
-  ctl.echo_fb.value = rand(0, 0.7);
-  ctl.echo_mix.value = rand(0, 0.6);
-  ctl.noise.value = 0;
-  ctl.seed.value = Math.floor(rand(1, 10000));
-
-  if (document.getElementById("enableFormants").checked) {
-    ctl.f1_freq.value = rand(300, 1200);
-    ctl.f1_gain.value = rand(0.5, 1.5);
-    ctl.f2_freq.value = rand(800, 2000);
-    ctl.f2_gain.value = rand(0.3, 1.2);
-    ctl.f3_freq.value = rand(1500, 3000);
-    ctl.f3_gain.value = rand(0.2, 0.8);
+  ctl.dur.value = rand(0.2, 2.5);
+  ctl.syllables.value = pick([1, 1, 1, 2, 2, 3, 4]);
+  ctl.syl_gap.value = rand(0.1, 0.6);
+  ctl.syl_pitch_var.value = ctl.syllables.value > 1 ? rand(0, 7) : 0;
+  ctl.attack.value = rand(0.005, 0.15);
+  ctl.release.value = rand(0.05, 0.5);
+  ctl.f0.value = randLog(60, 1200);
+  ctl.bend_start.value = rand(-12, 12);
+  ctl.bend_end.value = rand(-14, 8);
+  ctl.arc_peak.value = rand(0.1, 0.9);
+  ctl.drift.value = rand(0, 60);
+  ctl.drift_rate.value = rand(0.3, 4);
+  ctl.vib_rate.value = rand(0, 9);
+  ctl.vib_depth.value = Math.random() < 0.5 ? 0 : rand(10, 80);
+  ctl.tension.value = rand(0.2, 0.9);
+  ctl.breath.value = rand(0, 0.5);
+  ctl.rough.value = Math.random() < 0.5 ? 0 : rand(0.1, 0.7);
+  ctl.rough_rate.value = rand(15, 60);
+  ctl.jitter.value = rand(0.2, 3);
+  ctl.shimmer.value = rand(2, 20);
+  ctl.vowel_start.value = pick(VOWEL_NAMES);
+  ctl.vowel_end.value = pick(VOWEL_NAMES);
+  ctl.mouth_size.value = randLog(0.5, 2.2);
+  ctl.resonance.value = rand(0.7, 1.6);
+  ctl.drive.value = rand(1, 2.5);
+  if (Math.random() < 0.3) {
+    ctl.echo_delay.value = rand(0.05, 0.3);
+    ctl.echo_fb.value = rand(0.1, 0.4);
+    ctl.echo_mix.value = rand(0.1, 0.4);
+  } else {
+    ctl.echo_delay.value = 0; ctl.echo_fb.value = 0; ctl.echo_mix.value = 0;
   }
-  if (document.getElementById("enableContour").checked) {
-    const nPts = 2 + Math.floor(rand(0, 3));
-    const times = Array.from({ length: nPts }, () => rand(0, 1)).sort((a, b) => a - b);
-    const lines = times.map(t => `${t.toFixed(2)},${randLog2(150, 1500).toFixed(0)}`);
-    document.getElementById("contourText").value = lines.join("\n");
-  }
-  if (document.getElementById("enableQuantize").checked) {
-    const keys = Object.keys(SCALES);
-    document.getElementById("scale").value = keys[Math.floor(rand(0, keys.length))];
-  }
+  ctl.seed.value = Math.floor(rand(1, 99999));
   doRender(true);
 }
 
 function clampVal(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
-function nudgeLinear(val, lo, hi, strength, baseFrac = 0.10) {
-  const delta = rand(-1, 1) * baseFrac * strength * (hi - lo);
-  return clampVal(val + delta, lo, hi);
-}
 function gaussRand() {
   let a = Math.random(), b = Math.random();
   if (a <= 1e-12) a = 1e-12;
   return Math.sqrt(-2 * Math.log(a)) * Math.cos(2 * Math.PI * b);
 }
-function nudgeLog(val, lo, hi, strength, baseSigma = 0.10) {
-  const v = Math.max(val, 1e-12) * Math.exp(gaussRand() * baseSigma * strength);
-  return clampVal(v, lo, hi);
-}
+
+// Sliders the mutate button nudges: [key, baseFrac (linear) | sigma (log)]
+const MUTATE_LINEAR = [
+  ["dur", 0.10], ["syl_gap", 0.12], ["syl_pitch_var", 0.12],
+  ["attack", 0.12], ["release", 0.12],
+  ["bend_start", 0.10], ["bend_end", 0.10], ["arc_peak", 0.12],
+  ["drift", 0.12], ["drift_rate", 0.12],
+  ["vib_rate", 0.10], ["vib_depth", 0.10],
+  ["tension", 0.12], ["breath", 0.12], ["rough", 0.12], ["rough_rate", 0.10],
+  ["jitter", 0.15], ["shimmer", 0.15],
+  ["resonance", 0.10], ["drive", 0.10],
+  ["echo_delay", 0.10], ["echo_fb", 0.10], ["echo_mix", 0.10],
+];
+const MUTATE_LOG = [["f0", 0.10], ["mouth_size", 0.08]];
 
 function onMutate() {
   const s = ctl.mutate_strength.value;
-  ctl.dur.value = nudgeLinear(ctl.dur.value, 0.1, 5.0, s);
-  ctl.basef.value = nudgeLog(ctl.basef.value, ctl.basef.min, ctl.basef.max, s);
-  ctl.sws.value = nudgeLog(ctl.sws.value, ctl.sws.min, ctl.sws.max, s);
-  ctl.swe.value = nudgeLog(ctl.swe.value, ctl.swe.min, ctl.swe.max, s);
-
-  let ms = nudgeLinear(ctl.mix_sine.value, 0, 1, s, 0.15);
-  let mw = nudgeLinear(ctl.mix_saw.value, 0, 1, s, 0.15);
-  let mq = nudgeLinear(ctl.mix_square.value, 0, 1, s, 0.15);
-  const total = ms + mw + mq;
-  if (total > 1) { ms /= total; mw /= total; mq /= total; }
-  ctl.mix_sine.value = ms; ctl.mix_saw.value = mw; ctl.mix_square.value = mq;
-
-  ctl.vib_rate.value = nudgeLinear(ctl.vib_rate.value, 0, 20, s);
-  ctl.vib_depth.value = nudgeLinear(ctl.vib_depth.value, 0, 200, s);
-  ctl.trem_rate.value = nudgeLinear(ctl.trem_rate.value, 0, 20, s);
-  ctl.trem_depth.value = nudgeLinear(ctl.trem_depth.value, 0, 0.95, s);
-  ctl.fm_rate.value = nudgeLinear(ctl.fm_rate.value, 0, 60, s);
-  ctl.fm_index.value = nudgeLinear(ctl.fm_index.value, 0, 50, s);
-  ctl.attack.value = nudgeLinear(ctl.attack.value, 0, 1, s, 0.15);
-  ctl.decay.value = nudgeLinear(ctl.decay.value, 0, 1, s, 0.15);
-  ctl.sustain.value = nudgeLinear(ctl.sustain.value, 0, 1, s, 0.15);
-  ctl.release.value = nudgeLinear(ctl.release.value, 0, 1, s, 0.15);
-  ctl.echo_delay.value = nudgeLinear(ctl.echo_delay.value, 0, 0.6, s);
-  ctl.echo_fb.value = nudgeLinear(ctl.echo_fb.value, 0, 0.95, s);
-  ctl.echo_mix.value = nudgeLinear(ctl.echo_mix.value, 0, 0.95, s);
-
-  if (document.getElementById("enableFormants").checked) {
-    ctl.f1_freq.value = nudgeLog(ctl.f1_freq.value, 200, 3000, s, 0.15);
-    ctl.f1_gain.value = nudgeLinear(ctl.f1_gain.value, 0, 2, s, 0.2);
-    ctl.f2_freq.value = nudgeLog(ctl.f2_freq.value, 200, 3000, s, 0.15);
-    ctl.f2_gain.value = nudgeLinear(ctl.f2_gain.value, 0, 2, s, 0.2);
-    ctl.f3_freq.value = nudgeLog(ctl.f3_freq.value, 200, 3000, s, 0.15);
-    ctl.f3_gain.value = nudgeLinear(ctl.f3_gain.value, 0, 2, s, 0.2);
+  for (const [key, frac] of MUTATE_LINEAR) {
+    const c = ctl[key];
+    const delta = rand(-1, 1) * frac * s * (c.max - c.min);
+    c.value = clampVal(c.value + delta, c.min, c.max);
   }
-  if (document.getElementById("enableContour").checked) {
-    const segments = parseContourText(document.getElementById("contourText").value);
-    if (segments) {
-      const lines = segments.map(([tf, f]) =>
-        `${tf.toFixed(2)},${nudgeLog(f, 150, 1500, s, 0.15).toFixed(0)}`);
-      document.getElementById("contourText").value = lines.join("\n");
-    }
+  for (const [key, sigma] of MUTATE_LOG) {
+    const c = ctl[key];
+    c.value = clampVal(c.value * Math.exp(gaussRand() * sigma * s), c.min, c.max);
   }
-  if (document.getElementById("enableQuantize").checked && Math.random() < 0.3 * s) {
-    const keys = Object.keys(SCALES);
-    document.getElementById("scale").value = keys[Math.floor(rand(0, keys.length))];
+  if (Math.random() < 0.25 * s) {
+    ctl.syllables.value = clampVal(ctl.syllables.value + pick([-1, 1]), 1, 8);
+  }
+  if (Math.random() < 0.2 * s) ctl.vowel_start.value = pick(VOWEL_NAMES);
+  if (Math.random() < 0.2 * s) ctl.vowel_end.value = pick(VOWEL_NAMES);
+  if (document.getElementById("enableQuantize").checked && Math.random() < 0.25 * s) {
+    document.getElementById("scale").value = pick(Object.keys(SCALES));
   }
   if (ctl.seed.value !== 0) {
     ctl.seed.value = clampVal(ctl.seed.value + Math.floor(rand(-5, 6)), 0, 99999);
@@ -915,37 +951,7 @@ function onMutate() {
   doRender(true);
 }
 
-function onReset() {
-  ctl.sr.value = 44100;
-  ctl.dur.value = 1.5;
-  ctl.basef.value = 440;
-  ctl.sws.value = 800;
-  ctl.swe.value = 200;
-  ctl.mix_sine.value = 1.0;
-  ctl.mix_saw.value = 0.0;
-  ctl.mix_square.value = 0.0;
-  ctl.vib_rate.value = 6.0;
-  ctl.vib_depth.value = 12;
-  ctl.trem_rate.value = 6.0;
-  ctl.trem_depth.value = 0;
-  ctl.fm_rate.value = 12;
-  ctl.fm_index.value = 0;
-  ctl.attack.value = 0.01;
-  ctl.decay.value = 0.15;
-  ctl.sustain.value = 0.6;
-  ctl.release.value = 0.2;
-  ctl.echo_delay.value = 0;
-  ctl.echo_fb.value = 0;
-  ctl.echo_mix.value = 0;
-  ctl.noise.value = 0;
-  ctl.seed.value = 0;
-  ctl.f1_freq.value = 800; ctl.f1_gain.value = 1.0;
-  ctl.f2_freq.value = 1200; ctl.f2_gain.value = 0.8;
-  ctl.f3_freq.value = 2400; ctl.f3_gain.value = 0.3;
-  document.getElementById("enableFormants").checked = false;
-  document.getElementById("enableContour").checked = false;
-  document.getElementById("enableQuantize").checked = false;
-}
+function onReset() { setParams(DEFAULTS); }
 
 /* ============================ Wire up ============================ */
 document.getElementById("render").addEventListener("click", () => doRender(true));
@@ -954,7 +960,8 @@ document.getElementById("random").addEventListener("click", onRandomize);
 document.getElementById("mutate").addEventListener("click", onMutate);
 document.getElementById("reset").addEventListener("click", onReset);
 document.getElementById("applyPreset").addEventListener("click", () => {
-  setParams(PRESETS[presetSelect.value]);
+  // Merge over defaults so a preset fully defines the sound
+  setParams(Object.assign({}, DEFAULTS, { seed: ctl.seed.value }, PRESETS[presetSelect.value]));
   doRender(true);
 });
 

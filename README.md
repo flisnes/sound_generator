@@ -4,18 +4,21 @@ Generate creature-like sound effects for video games, right in your browser.
 
 **▶ Try it live: https://flisnes.github.io/sound_generator/**
 
-Everything runs client-side with the Web Audio API — no server, no build step, no dependencies. Pick a preset (Pikachu, Growl, Chirp, Laser…), tweak the synthesis parameters, hit **Mutate** to explore variations, and export your creation as a WAV file.
+Everything runs client-side with the Web Audio API — no server, no build step, no dependencies. Pick a preset (Growl, Roar, Bark, Chirp, Gibberish…), tweak the synthesis parameters, hit **Mutate** to explore variations, and export your creation as a WAV file.
 
-## Features
+## How it works
 
-- Oscillator mixing (sine / saw / square), vibrato, tremolo, and FM
-- Multi-segment pitch contours or classic frequency sweeps
-- Formant filtering for vocal, creature-like timbres
-- Scale quantization (major / minor / pentatonic / chromatic)
-- ADSR envelope, echo, and noise
-- Presets, randomize, and mutate (small variations around current settings)
-- Waveform and spectrogram visualization
-- One-click WAV export
+Instead of raw oscillators, the synth uses a **source–filter voice model** — the same structure as a real animal's vocal apparatus:
+
+- **Glottal pulse source** (Rosenberg model) with a *tension* parameter, from soft and breathy to pressed and buzzy
+- **Organic irregularities**: per-cycle jitter and shimmer, slow pitch drift, and vibrato with fade-in
+- **Growl and roughness** via subharmonic period-doubling and low-rate amplitude flutter — like a real larynx, not noise
+- **Animated mouth**: vowel-to-vowel formant morphing, with a *creature size* control that scales the whole vocal tract
+- **Breathiness**: aspiration noise gated by the glottal cycle
+- **Syllables** with per-syllable pitch and formant variation — barks, yips, villager-style gibberish (optionally quantized to a musical scale)
+- Smooth pitch arcs, soft saturation, echo
+
+Plus presets, randomize, mutate (small variations around current settings), waveform + spectrogram plots, and one-click WAV export.
 
 ## Running locally
 
